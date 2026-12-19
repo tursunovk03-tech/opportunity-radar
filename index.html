@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<title>Opportunity Radar</title>
+<meta name="claude:search" content="Мини-приложение для Telegram: копилка задач с оценкой времени. Выбираешь, сколько минут свободно и контекст (работа или личное), и радар подбирает задачи, которые успеешь сделать. Поддерживает разовые и повторяющиеся задачи. Похоже на to-do лист с подбором по времени.">
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--bg2:var(--tg-theme-secondary-bg-color,#f2f3f5);--tx:var(--tg-theme-text-color,#15171a);--hint:var(--tg-theme-hint-color,#7b828b);--ac:var(--tg-theme-button-color,#2f7cf6);--act:var(--tg-theme-button-text-color,#fff);--ok:#1fa26b;--hot:#e5484d;--line:rgba(127,127,127,.18)}
+@media(prefers-color-scheme:dark){:root{--bg:var(--tg-theme-bg-color,#16181b);--bg2:var(--tg-theme-secondary-bg-color,#202327);--tx:var(--tg-theme-text-color,#eceef1);--hint:var(--tg-theme-hint-color,#8b929b)}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg2);color:var(--tx);font:16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{background:var(--bg);padding:max(14px,env(safe-area-inset-top)) 16px 14px;border-radius:0 0 20px 20px}
+h1{font-size:20px;margin:0 0 2px}.sub{color:var(--hint);font-size:13px;margin:0 0 12px}
+.lbl{font-size:12px;color:var(--hint);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 6px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:var(--bg2);color:var(--tx);border-radius:999px;padding:9px 14px;font:inherit;font-size:15px;cursor:pointer}
+.chip.on{background:var(--ac);color:var(--act);border-color:var(--ac)}
+.pad{padding:12px 16px}
+.card{background:var(--bg);border-radius:16px;padding:12px 14px;margin-bottom:10px;display:flex;gap:12px;align-items:center}
+.card .m{flex:1;min-width:0}.card .t{font-weight:600;overflow-wrap:anywhere}
+.meta{font-size:12.5px;color:var(--hint);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap}
+.tag{background:var(--bg2);border-radius:6px;padding:1px 7px}.hot{color:var(--hot)}
+.done{width:44px;height:44px;border-radius:50%;border:2px solid var(--ok);background:none;color:var(--ok);font-size:20px;flex:none;cursor:pointer}
+.done:active{background:var(--ok);color:#fff}
+.pack{border:2px solid var(--ac);border-radius:18px;padding:10px 10px 2px;margin-bottom:14px}
+.pack h2{font-size:14px;margin:2px 4px 8px;color:var(--ac)}
+h3{font-size:13px;color:var(--hint);margin:14px 4px 8px;font-weight:600}
+.empty{text-align:center;color:var(--hint);padding:36px 12px}
+.nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+.nav button{flex:1;border:0;border-radius:12px;padding:13px 0;font:inherit;font-weight:600;background:var(--bg2);color:var(--tx);cursor:pointer}
+.nav button.on{background:var(--ac);color:var(--act)}
+.nav .plus{flex:0 0 56px;background:var(--ok);color:#fff;font-size:22px}
+.stat{font-size:13px;color:var(--hint);margin-top:10px}
+.demo{background:var(--bg);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--hint);margin-bottom:10px}
+</style>
+<style>
+.sh{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;z-index:5}
+.sh.open{display:flex}
+.sheet{background:var(--bg);width:100%;border-radius:20px 20px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));max-height:92vh;overflow:auto}
+.sheet input[type=text],.sheet input[type=date],.sheet input[type=number]{width:100%;border:1px solid var(--line);background:var(--bg2);color:var(--tx);border-radius:12px;padding:12px;font:inherit}
+.row{display:flex;gap:8px;margin-top:14px}
+.btn{flex:1;border:0;border-radius:12px;padding:14px;font:inherit;font-weight:600;background:var(--ac);color:var(--act);cursor:pointer}
+.btn.d{background:none;color:var(--hot);flex:0 0 auto}
+.btn.g{background:var(--bg2);color:var(--tx)}
+</style>
+
+<div class="top">
+  <h1>📡 Opportunity Radar</h1>
+  <p class="sub">Сколько у тебя времени — столько и задач</p>
+  <div class="lbl">Свободно</div>
+  <div class="chips" id="tchips"></div>
+  <div class="lbl">Контекст</div>
+  <div class="chips" id="cchips"></div>
+  <div class="stat" id="stat"></div>
+</div>
+<div class="pad" id="main"></div>
+
+<div class="nav">
+  <button id="nR" class="on">Радар</button>
+  <button id="nA">Все задачи</button>
+  <button class="plus" id="nAdd" aria-label="Добавить">＋</button>
+</div>
+
+<div class="sh" id="sh"><div class="sheet">
+  <div class="lbl" style="margin-top:0">Что сделать</div>
+  <input type="text" id="fTitle" placeholder="Например: ответить на письма" maxlength="120">
+  <div class="lbl">Сколько минут займёт</div>
+  <div class="chips" id="fMin"></div>
+  <div class="lbl">Где</div>
+  <div class="chips" id="fCtx"></div>
+  <div class="lbl">Важность</div>
+  <div class="chips" id="fPri"></div>
+  <div class="lbl">Повтор</div>
+  <div class="chips" id="fRec"></div>
+  <div class="lbl">Дедлайн (необязательно)</div>
+  <input type="date" id="fDue">
+  <div class="row"><button class="btn d" id="fDel">Удалить</button><button class="btn g" id="fCancel">Отмена</button><button class="btn" id="fSave">Сохранить</button></div>
+</div></div>
+
+<script>
+const TG=window.Telegram&&window.Telegram.WebApp||null;
+if(TG){try{TG.ready();TG.expand()}catch(e){}}
+const DAY=864e5,$=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hap=k=>{try{TG&&TG.HapticFeedback&&TG.HapticFeedback.notificationOccurred(k||'success')}catch(e){}};
+
+/* ---------- хранилище: Telegram CloudStorage, иначе localStorage ---------- */
+const CH=3500,KEY='oradar';
+const cs=TG&&TG.CloudStorage&&TG.isVersionAtLeast&&TG.isVersionAtLeast('6.9')?TG.CloudStorage:null;
+const csGet=k=>new Promise(r=>{let d=0;const f=v=>{if(!d){d=1;r(v)}};setTimeout(()=>f(''),2500);try{cs.getItem(k,(e,v)=>f(e?'':v))}catch(e){f('')}});
+const csSet=(k,v)=>new Promise(r=>{try{cs.setItem(k,v,()=>r())}catch(e){r()}setTimeout(r,2500)});
+async function loadAll(){
+  try{
+    if(cs){const n=+(await csGet(KEY+'_n'))||0;if(!n)return null;let s='';for(let i=0;i<n;i++)s+=await csGet(KEY+'_'+i);return JSON.parse(s)}
+    const s=localStorage.getItem(KEY);return s?JSON.parse(s):null;
+  }catch(e){return null}
+}
+let st=null,tmr=0;
+function save(){clearTimeout(tmr);tmr=setTimeout(async()=>{
+  const s=JSON.stringify(st);
+  try{
+    if(cs){const parts=[];for(let i=0;i<s.length;i+=CH)parts.push(s.slice(i,i+CH));
+      for(let i=0;i<parts.length;i++)await csSet(KEY+'_'+i,parts[i]);await csSet(KEY+'_n',String(parts.length))}
+    else localStorage.setItem(KEY,s);
+  }catch(e){}
+},400)}
+
+/* ---------- данные ---------- */
+const uid=()=>Math.random().toString(36).slice(2,9);
+const seed=()=>{const n=Date.now();return{demo:1,avail:15,ctx:'all',view:'radar',log:[],tasks:[
+ {id:uid(),title:'Ответить на срочные сообщения',min:10,ctx:'work',pri:2,rec:1,last:0,due:'',done:0,created:n},
+ {id:uid(),title:'Проверить отчёт дилера',min:15,ctx:'work',pri:1,rec:7,last:0,due:'',done:0,created:n},
+ {id:uid(),title:'Написать пост для канала',min:30,ctx:'work',pri:1,rec:0,last:0,due:'',done:0,created:n},
+ {id:uid(),title:'Оплатить интернет',min:5,ctx:'life',pri:2,rec:30,last:0,due:'',done:0,created:n},
+ {id:uid(),title:'Позвонить родителям',min:15,ctx:'life',pri:1,rec:7,last:0,due:'',done:0,created:n},
+ {id:uid(),title:'Разобрать фото в телефоне',min:10,ctx:'life',pri:0,rec:0,last:0,due:'',done:0,created:n}]}};
+
+const recLbl=d=>({0:'разовая',1:'каждый день',3:'раз в 3 дня',7:'раз в неделю',14:'раз в 2 нед.',30:'раз в месяц'}[d]||'каждые '+d+' дн.');
+const ctxLbl=c=>c==='work'?'💼 Работа':'🏠 Личное';
+const priLbl=['низкая','обычная','важная'];
+
+/* актуальна ли задача сейчас, и её «вес» */
+function status(t,now){
+  if(t.done)return null;
+  let s=t.pri*30,why='';
+  if(t.rec){
+    const since=t.last?(now-t.last)/DAY:t.rec; // никогда не делали — пора
+    if(since<t.rec-0.001)return{hidden:1,left:Math.ceil(t.rec-since)};
+    const r=since/t.rec;s+=Math.min(r,3)*15;if(r>=1.5)why='просрочена';
+  }else s+=Math.min((now-t.created)/DAY,30)*.7;
+  if(t.due){const d=(new Date(t.due+'T23:59:59')-now)/DAY;
+    if(d<0){s+=60;why='дедлайн прошёл'}else if(d<=1){s+=45;why='дедлайн сегодня/завтра'}else if(d<=3){s+=25;why='дедлайн скоро'}else if(d<=7)s+=10}
+  return{score:s,why};
+}
+
+/* ---------- радар ---------- */
+function radar(){
+  const now=Date.now();
+  const list=st.tasks.map(t=>({t,s:status(t,now)})).filter(x=>x.s&&!x.s.hidden&&(st.ctx==='all'||x.t.ctx===st.ctx));
+  const fit=list.filter(x=>x.t.min<=st.avail).map(x=>({...x,s:{...x.s,score:x.s.score+x.t.min/st.avail*10}})).sort((a,b)=>b.s.score-a.s.score);
+  const pack=[];let left=st.avail;
+  for(const x of fit)if(x.t.min<=left){pack.push(x);left-=x.t.min}
+  const rest=fit.filter(x=>!pack.includes(x));
+  const longer=list.filter(x=>x.t.min>st.avail).length;
+  return{pack,rest,longer,used:st.avail-left};
+}
+function card(x,withDone){
+  const t=x.t,s=x.s||{};
+  return `<div class="card" data-id="${t.id}"><div class="m" data-edit="${t.id}"><div class="t">${esc(t.title)}</div>
+  <div class="meta"><span class="tag">⏱ ${t.min} мин</span><span class="tag">${ctxLbl(t.ctx)}</span>${t.pri===2?'<span class="hot">● важная</span>':''}${t.rec?`<span>🔁 ${recLbl(t.rec)}</span>`:''}${t.due?`<span>📅 ${esc(t.due)}</span>`:''}${s.why?`<span class="hot">${s.why}</span>`:''}${s.hidden?`<span>🕓 через ${s.left} дн.</span>`:''}</div></div>
+  ${withDone?`<button class="done" data-done="${t.id}" aria-label="Готово">✓</button>`:''}</div>`;
+}
+function render(){
+  $('nR').classList.toggle('on',st.view==='radar');$('nA').classList.toggle('on',st.view==='all');
+  $('tchips').innerHTML=[5,10,15,30,60,120].map(m=>`<button class="chip ${st.avail===m?'on':''}" data-av="${m}">${m===120?'2 ч+':m>=60?m/60+' ч':m+' мин'}</button>`).join('');
+  $('cchips').innerHTML=[['all','Всё'],['work','💼 Работа'],['life','🏠 Личное']].map(([k,l])=>`<button class="chip ${st.ctx===k?'on':''}" data-cx="${k}">${l}</button>`).join('');
+  const today=st.log.filter(ts=>Date.now()-ts.at<DAY&&new Date(ts.at).getDate()===new Date().getDate());
+  $('stat').textContent=today.length?`Сегодня закрыто: ${today.length} · ≈ ${today.reduce((a,b)=>a+b.min,0)} мин`:'Сегодня пока ничего не закрыто';
+  let h=st.demo?'<div class="demo">Это примеры задач — правь, удаляй или добавляй свои кнопкой ＋</div>':'';
+  if(st.view==='radar'){
+    const r=radar();
+    if(!r.pack.length)h+=`<div class="empty">Нет подходящих задач на ${st.avail} мин${st.ctx!=='all'?' в этом контексте':''}.<br>${r.longer?`Есть ${r.longer} более длинных — увеличь время.`:'Добавь задачу кнопкой ＋'}</div>`;
+    else{
+      h+=`<div class="pack"><h2>Сделай сейчас · ${r.pack.length} шт. на ${r.used} из ${st.avail} мин</h2>${r.pack.map(x=>card(x,1)).join('')}</div>`;
+      if(r.rest.length)h+=`<h3>Ещё подходит по времени</h3>`+r.rest.map(x=>card(x,1)).join('');
+    }
+  }else{
+    const now=Date.now();
+    const all=st.tasks.filter(t=>!t.done).map(t=>({t,s:status(t,now)}));
+    if(!all.length)h+='<div class="empty">Копилка пуста. Нажми ＋</div>';
+    for(const [k,l] of [['work','💼 Работа'],['life','🏠 Личное']]){
+      const xs=all.filter(x=>x.t.ctx===k).sort((a,b)=>(a.s.hidden?1:0)-(b.s.hidden?1:0)||a.t.min-b.t.min);
+      if(xs.length)h+=`<h3>${l} · ${xs.length}</h3>`+xs.map(x=>card(x,!x.s.hidden)).join('');
+    }
+  }
+  $('main').innerHTML=h;
+}
+
+/* ---------- действия ---------- */
+function complete(id){
+  const t=st.tasks.find(x=>x.id===id);if(!t)return;
+  if(t.rec)t.last=Date.now();else t.done=1;
+  st.log.push({at:Date.now(),min:t.min});st.log=st.log.slice(-200);
+  hap();save();render();
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-av],[data-cx],[data-done],[data-edit]');if(!b)return;
+  if(b.dataset.av){st.avail=+b.dataset.av;save();render()}
+  else if(b.dataset.cx){st.ctx=b.dataset.cx;save();render()}
+  else if(b.dataset.done)complete(b.dataset.done);
+  else if(b.dataset.edit)openSheet(b.dataset.edit);
+});
+$('nR').onclick=()=>{st.view='radar';save();render()};
+$('nA').onclick=()=>{st.view='all';save();render()};
+$('nAdd').onclick=()=>openSheet();
+
+/* ---------- форма ---------- */
+let F={};
+function chipsHtml(arr,cur,key){return arr.map(([v,l])=>`<button class="chip ${cur===v?'on':''}" data-f="${key}" data-v="${v}">${l}</button>`).join('')}
+function drawForm(){
+  $('fMin').innerHTML=chipsHtml([[5,'5'],[10,'10'],[15,'15'],[30,'30'],[45,'45'],[60,'60'],[90,'90']],F.min,'min');
+  $('fCtx').innerHTML=chipsHtml([['work','💼 Работа'],['life','🏠 Личное']],F.ctx,'ctx');
+  $('fPri').innerHTML=chipsHtml([[0,'Низкая'],[1,'Обычная'],[2,'Важная']],F.pri,'pri');
+  $('fRec').innerHTML=chipsHtml([[0,'Разовая'],[1,'Каждый день'],[3,'3 дня'],[7,'Неделя'],[14,'2 недели'],[30,'Месяц']],F.rec,'rec');
+}
+function openSheet(id){
+  const t=id&&st.tasks.find(x=>x.id===id);
+  F=t?{id,title:t.title,min:t.min,ctx:t.ctx,pri:t.pri,rec:t.rec,due:t.due}:{title:'',min:15,ctx:st.ctx==='life'?'life':'work',pri:1,rec:0,due:''};
+  $('fTitle').value=F.title;$('fDue').value=F.due;$('fDel').style.display=t?'':'none';
+  drawForm();$('sh').classList.add('open');if(!t)setTimeout(()=>$('fTitle').focus(),50);
+}
+$('sh').addEventListener('click',e=>{
+  const c=e.target.closest('[data-f]');
+  if(c){F[c.dataset.f]=c.dataset.f==='ctx'?c.dataset.v:+c.dataset.v;drawForm()}
+  else if(e.target===$('sh'))$('sh').classList.remove('open');
+});
+$('fCancel').onclick=()=>$('sh').classList.remove('open');
+$('fDel').onclick=()=>{st.tasks=st.tasks.filter(x=>x.id!==F.id);$('sh').classList.remove('open');save();render()};
+$('fSave').onclick=()=>{
+  const title=$('fTitle').value.trim();if(!title){$('fTitle').focus();return}
+  const due=$('fDue').value;
+  if(F.id){Object.assign(st.tasks.find(x=>x.id===F.id),{title,min:F.min,ctx:F.ctx,pri:F.pri,rec:F.rec,due})}
+  else{if(st.demo){st.demo=0}st.tasks.unshift({id:uid(),title,min:F.min,ctx:F.ctx,pri:F.pri,rec:F.rec,last:0,due,done:0,created:Date.now()})}
+  $('sh').classList.remove('open');hap();save();render();
+};
+
+/* ---------- старт ---------- */
+(async()=>{st=await loadAll()||seed();render()})();
+</script>
+</body>
+</html>
