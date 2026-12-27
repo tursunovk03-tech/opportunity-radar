@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>Мой день</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-secondary-bg-color,#eef0f2);--card:var(--tg-theme-bg-color,#fff);--ink:var(--tg-theme-text-color,#14181d);--mute:var(--tg-theme-hint-color,#6d7681);--accent:var(--tg-theme-button-color,#1f6f5c);--on:var(--tg-theme-button-text-color,#fff);--line:rgba(127,135,145,.22)}
+@media (prefers-color-scheme:dark){:root{--bg:var(--tg-theme-secondary-bg-color,#0f1318);--card:var(--tg-theme-bg-color,#191f27);--ink:var(--tg-theme-text-color,#e8ebee)}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:14px 12px calc(96px + env(safe-area-inset-bottom))}
+h1{font-size:22px;margin:0 0 2px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 14px;font-variant-numeric:tabular-nums}
+h2{font-size:15px;margin:18px 4px 6px}
+h2 small{font-weight:400;color:var(--mute);display:block;font-size:13px}
+.box{background:var(--card);border-radius:12px;overflow:hidden}
+.item{display:grid;grid-template-columns:44px 1fr;align-items:start;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.tick{width:44px;height:48px;border:0;background:none;padding:0;cursor:pointer;display:grid;place-items:center}
+.tick i{width:24px;height:24px;border-radius:50%;border:2px solid var(--mute);display:grid;place-items:center;font:700 14px/1 sans-serif;font-style:normal;color:transparent}
+.tick[aria-pressed=true] i{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.body{padding:11px 12px 11px 0;min-width:0}
+.title{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;width:100%;cursor:pointer;overflow-wrap:anywhere}
+.done .title{color:var(--mute);text-decoration:line-through}
+.gone{opacity:.55}
+.note{font-size:13px;color:var(--mute);margin-top:2px;overflow-wrap:anywhere}
+.mine{font-size:13px;color:var(--accent);margin-top:2px;overflow-wrap:anywhere}
+textarea,input[type=text]{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+textarea{margin-top:8px;min-height:64px;resize:vertical}
+.add{background:var(--card);border-radius:12px;padding:10px;margin-bottom:4px}
+.add .row{display:flex;gap:8px;margin-top:8px;align-items:center}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:none;color:inherit;font:inherit;font-size:14px;padding:8px 12px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--on)}
+.btn{border:0;border-radius:8px;background:var(--accent);color:var(--on);font:inherit;font-weight:600;padding:9px 16px;cursor:pointer}
+.add .btn{margin-left:auto}
+#send{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));padding:14px}
+#send[hidden]{display:none}
+.empty{color:var(--mute);padding:14px;background:var(--card);border-radius:12px}
+.warn{color:#c0392b;font-size:14px;margin:8px 4px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<h1 id="h">Мой день</h1>
+<p class="sub" id="sub"></p>
+<div class="add">
+  <input type="text" id="new" placeholder="Позвонить, проверить, посмотреть" aria-label="Новая личная задача" maxlength="200" autocomplete="off" enterkeyhint="done">
+  <div class="row"><div class="seg" role="group" aria-label="На когда"><button type="button" data-when="0" aria-pressed="true">Сегодня</button><button type="button" data-when="1" aria-pressed="false">Завтра</button></div><button type="button" class="btn" id="addbtn">Добавить</button></div>
+</div>
+<div id="list"></div>
+<div class="warn" id="warn" role="alert"></div>
+<button type="button" class="btn" id="send" hidden></button>
+<script>
+(() => {
+const tg = window.Telegram && window.Telegram.WebApp;
+const $ = s => document.querySelector(s);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const HINT = {routines:'Комментарий тоже отмечает проверку.', ask:'Галочка = спросил. Задача остаётся открытой.', watch:'Галочка = посмотрел. Задача остаётся открытой.', stale:'Галочка = проверил.'};
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+
+async function decode(s) {
+  const bytes = Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return JSON.parse(await new Response(stream).text());
+}
+
+let data = null, when = 0;
+let draft = {done:{}, note:{}, add:[]};       // ещё не отправлено
+let sent = {done:{}, note:{}, add:[]};        // отправлено, ждёт следующего сообщения
+
+const isDone = it => it.k in draft.done ? draft.done[it.k] : it.k in sent.done ? sent.done[it.k] : it.m === '✅';
+const count = () => Object.keys(draft.done).length + Object.values(draft.note).filter(v => v.trim()).length + draft.add.length;
+
+function payload() {
+  const done = [], undo = [];
+  const kindOfKey = k => (data.s[(data.i.find(r => r[0] === k) || [])[1]] || [''])[0];
+  for (const [k, v] of Object.entries(draft.done)) (v ? done : undo).push([k, kindOfKey(k)]);
+  return JSON.stringify({v:1, d:data.d, done, undo, note:Object.entries(draft.note).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]), add:draft.add});
+}
+const save = () => { if (data) store.set('day:' + data.d, {draft, sent}); };
+
+function footer() {
+  const n = count(), big = data && n && new TextEncoder().encode(payload()).length > 4000;
+  $('#warn').textContent = big ? 'Слишком много текста для одной отправки. Сократите комментарии или отправьте частями.' : '';
+  const label = `Отправить изменения (${n})`;
+  if (tg && tg.initData !== undefined && tg.platform !== 'unknown' && tg.MainButton) {
+    $('#send').hidden = true;
+    if (n && !big) { tg.MainButton.setText(label); tg.MainButton.show(); } else tg.MainButton.hide();
+  } else { $('#send').hidden = !n || big; $('#send').textContent = label; }
+}
+
+function itemView(it, kind) {
+  const gone = it.m === '✖️' || it.m === '↪️';
+  const row = el('div', 'item' + (isDone(it) ? ' done' : '') + (gone ? ' gone' : ''));
+  const tick = el('button', 'tick'); tick.type = 'button'; tick.disabled = gone;
+  tick.setAttribute('aria-pressed', String(isDone(it))); tick.setAttribute('aria-label', 'Сделано: ' + it.t);
+  tick.append(el('i', '', '✓'));
+  tick.onclick = () => {
+    const base = it.k in sent.done ? sent.done[it.k] : it.m === '✅', next = !isDone(it);
+    if (next === base) delete draft.done[it.k]; else draft.done[it.k] = next;
+    save(); render();
+  };
+  const body = el('div', 'body');
+  const title = el('button', 'title', it.t); title.type = 'button';
+  body.append(title);
+  if (it.n) body.append(el('div', 'note', it.n));
+  if (sent.note[it.k]) body.append(el('div', 'mine', 'Отправлено: ' + sent.note[it.k]));
+  const area = () => {
+    if (body.querySelector('textarea')) return body.querySelector('textarea');
+    const a = el('textarea'); a.placeholder = 'Что сделано, что ответили'; a.maxLength = 600;
+    a.setAttribute('aria-label', 'Комментарий: ' + it.t); a.value = draft.note[it.k] || '';
+    a.oninput = () => { if (a.value) draft.note[it.k] = a.value; else delete draft.note[it.k]; save(); footer(); };
+    body.append(a); return a;
+  };
+  if (draft.note[it.k]) area();
+  title.onclick = () => { if (!gone) area().focus(); };
+  row.append(tick, body);
+  return row;
+}
+
+function render() {
+  const list = $('#list'); list.textContent = '';
+  if (!data) return;
+  const pending = [...sent.add, ...draft.add];
+  if (pending.length) {
+    list.append(el('h2', '', 'Новые'));
+    const box = el('div', 'box');
+    pending.forEach((a, i) => {
+      const row = el('div', 'item'), isDraft = i >= sent.add.length;
+      const x = el('button', 'tick', isDraft ? '✕' : '•'); x.type = 'button'; x.disabled = !isDraft;
+      x.style.color = 'inherit'; x.setAttribute('aria-label', 'Убрать: ' + a[0]);
+      x.onclick = () => { draft.add.splice(i - sent.add.length, 1); save(); render(); };
+      const body = el('div', 'body'); body.append(el('div', '', a[0]), el('div', 'note', (a[1] ? 'на завтра' : 'на сегодня') + (isDraft ? '' : ', отправлено')));
+      row.append(x, body); box.append(row);
+    });
+    list.append(box);
+  }
+  data.s.forEach(([key, name], si) => {
+    const part = data.i.filter(r => r[1] === si).map(r => ({k:r[0], t:r[2], m:r[3], n:r[4]}));
+    if (!part.length) return;
+    const h = el('h2', '', name); if (HINT[key]) h.append(el('small', '', HINT[key]));
+    const box = el('div', 'box'); part.forEach(it => box.append(itemView(it, key)));
+    list.append(h, box);
+  });
+  if (!data.i.length && !pending.length) list.append(el('div', 'empty', 'На сегодня задач с датой нет. Добавьте личную задачу сверху.'));
+  footer();
+}
+
+function add() {
+  const v = $('#new').value.trim();
+  if (!v || !data) { $('#new').focus(); return; }
+  draft.add.push([v.slice(0, 200), when]); $('#new').value = ''; save(); render();
+}
+$('#addbtn').onclick = add;
+$('#new').addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+document.querySelectorAll('[data-when]').forEach(b => b.onclick = () => {
+  when = +b.dataset.when;
+  document.querySelectorAll('[data-when]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+});
+
+function send() {
+  if (!data || !count()) return;
+  const text = payload();
+  if (new TextEncoder().encode(text).length > 4096) { footer(); return; }
+  for (const [k, v] of Object.entries(draft.done)) sent.done[k] = v;
+  for (const [k, v] of Object.entries(draft.note)) if (v.trim()) sent.note[k] = v.trim();
+  sent.add.push(...draft.add);
+  draft = {done:{}, note:{}, add:[]}; save();
+  if (tg && tg.sendData) tg.sendData(text);   // Telegram сам закрывает мини-апп
+  render();
+}
+$('#send').onclick = send;
+
+(async () => {
+  if (tg) { tg.ready(); tg.expand(); if (tg.MainButton) tg.MainButton.onClick(send); }
+  const m = location.hash.match(/(?:^#|&)d=([A-Za-z0-9_-]+)/);
+  try {
+    if (!m) throw new Error('no data');
+    data = await decode(m[1]);
+  } catch (e) {
+    $('#sub').textContent = 'Список не передан.';
+    $('#list').append(el('div', 'empty', 'Откройте мини-апп кнопкой «Мой день» под полем ввода в боте.'));
+    return;
+  }
+  const saved = store.get('day:' + data.d);
+  if (saved) { draft = saved.draft; sent = saved.sent; }
+  // Что уже дошло и учтено в новом списке, больше не показываю как «отправлено».
+  if (saved && sent.from !== data.g) { sent = {done:{}, note:{}, add:[], from:data.g}; }
+  sent.from = data.g; save();
+  const day = new Date(data.d + 'T12:00:00');
+  const name = day.toLocaleDateString('ru-RU', {weekday:'long', day:'numeric', month:'long'});
+  $('#h').textContent = name[0].toUpperCase() + name.slice(1);
+  $('#sub').textContent = `Список на ${data.at}. Изменения попадут в следующее сообщение.`;
+  render();
+})();
+})();
+</script>
+</body>
+</html>
